@@ -71,7 +71,7 @@ def test_abcsmcstep():
     data = jax.random.normal(k1, 250) * 2 + 5
 
     def rpr(k):
-        return jnp.exp(jax.random.uniform(k, 2, minval=-3, maxval=3))
+        return jax.random.uniform(k, 2, minval=-3, maxval=3)
 
     def rmod(k, th):
         return jax.random.normal(k, 250) * jnp.exp(th[1]) + jnp.exp(th[0])
@@ -97,7 +97,7 @@ def test_abcsmcstep():
         samples,
         jnp.zeros(n) + jnp.log(1 / n),
         rdis,
-        lambda k, x: jax.random.normal(k) * 0.1 + x,
+        lambda k, x: jax.random.normal(k, x.shape) * 0.1 + x,
         lambda x, y: jnp.sum(jsp.stats.norm.logpdf(y, x, 0.1)),
         10,
     )
@@ -111,7 +111,7 @@ def test_abcsmc():
     data = jax.random.normal(k1, 250) * 2 + 5
 
     def rpr(k):
-        return jnp.exp(jax.random.uniform(k, 2, minval=-3, maxval=3))
+        return jax.random.uniform(k, 2, minval=-3, maxval=3)
 
     def rmod(k, th):
         return jax.random.normal(k, 250) * jnp.exp(th[1]) + jnp.exp(th[0])
@@ -135,10 +135,69 @@ def test_abcsmc():
         rpr,
         lambda x: jnp.sum(jnp.log(((x < 3) & (x > -3)) / 6)),
         rdis,
-        lambda k, x: jax.random.normal(k) * 0.1 + x,
+        lambda k, x: jax.random.normal(k, x.shape) * 0.1 + x,
         lambda x, y: jnp.sum(jsp.stats.norm.logpdf(y, x, 0.1)),
     )
     assert post.shape == (n, 2)
+
+
+# regression tests
+
+
+def test_pfmllik_accumulates_every_observation():
+    # a constant observation log-likelihood c gives log marginal likelihood T*c
+    data = jsmfsb.data.lv_noise_10
+
+    def step(k, x, t, dt, th):
+        return x
+
+    mll = jsmfsb.pf_marginal_ll(
+        10, lambda k, t0, th: jnp.zeros(2), 0, step, lambda x, t, y, th: -1.5, data
+    )
+    assert jnp.allclose(mll(jax.random.key(0), jnp.zeros(1)), -1.5 * data.shape[0])
+
+
+def test_metropolis_hastings_uses_init_likelihood():
+    # proposals have a far lower likelihood than init, so are never accepted
+    out = jsmfsb.metropolis_hastings(
+        jax.random.key(0),
+        jnp.array([0.0]),
+        lambda k, x: -1000.0 * x[0] ** 2,
+        lambda k, x: jnp.array([10.0]),
+        iters=20,
+        thin=1,
+        verb=False,
+    )
+    assert jnp.all(out == 0.0)
+
+
+def _smc_step(key, rdist, n=50, factor=10):
+    samples = jax.random.normal(key, (n, 2))
+    return jsmfsb.abc_smc_step(
+        key,
+        lambda x: jnp.sum(jsp.stats.norm.logpdf(x)),
+        samples,
+        jnp.zeros(n) - jnp.log(n),
+        rdist,
+        lambda k, x: jax.random.normal(k, x.shape) * 0.1 + x,
+        lambda x, y: jnp.sum(jsp.stats.norm.logpdf(y, x, 0.1)),
+        factor,
+    )
+
+
+def test_abcsmcstep_tied_distances():
+    th, lw = _smc_step(jax.random.key(0), lambda k, x: 0.0)
+    assert th.shape == (50, 2)
+    assert jnp.allclose(jnp.sum(jnp.exp(lw)), 1.0)
+
+
+def test_abcsmcstep_skips_nan_and_keeps_best():
+    th, lw = _smc_step(
+        jax.random.key(0), lambda k, x: jnp.where(x[0] > 0, jnp.nan, jnp.abs(x[0]))
+    )
+    assert th.shape == (50, 2)
+    assert jnp.all(th[:, 0] <= 0)
+    assert jnp.all(jnp.isfinite(lw))
 
 
 # eof

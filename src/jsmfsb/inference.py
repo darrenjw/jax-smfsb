@@ -35,6 +35,7 @@ def metropolis_hastings(
       A key to seed the simulation.
     init : vector
       A parameter vector with which to initialise the MCMC algorithm.
+      Its log-likelihood is evaluated before the first iteration.
     log_lik : (stochastic) function
       A function which takes two arguments: a JAX random key and
       a parameter (the same type as `init`) as its
@@ -112,8 +113,9 @@ def metropolis_hastings(
         final = [states[0][thin - 1], states[1][thin - 1]]
         return final, final
 
+    key, k0 = jax.random.split(key)
     keys = jax.random.split(key, iters)
-    _, states = jax.lax.scan(itera, [init, -jnp.inf], keys)
+    _, states = jax.lax.scan(itera, [init, log_lik(k0, init)], keys)
     return states[0]
 
 
@@ -214,19 +216,16 @@ def pf_marginal_ll(n, sim_x0, t0, step_fun, data_ll, data, debug=False):
                 return step_fun(k, x, times[i], deltas[i], th)
 
             xmat = jax.vmap(prop)(keys, xmat)
-            lw = jnp.apply_along_axis(
-                lambda x: data_ll(x, times[i + 1], obs[i,], th), 1, xmat
-            )
+            lw = jax.vmap(lambda x: data_ll(x, times[i + 1], obs[i], th))(xmat)
             m = jnp.max(lw)
             sw = jnp.exp(lw - m)
             ssw = jnp.sum(sw)
             rows = jax.random.choice(k2, n, shape=(n,), p=sw / ssw)
-            state = [i + 1, xmat[rows, :], ll + m + jnp.log(ssw / n)]
-            return state, state
+            return [i + 1, xmat[rows, :], ll + m + jnp.log(ssw / n)], None
 
         keys = jax.random.split(key, len(deltas))
-        _, states = jax.lax.scan(advance, [0, xmat, 0.0], keys)
-        return states[2][len(deltas)]
+        (_, _, ll), _ = jax.lax.scan(advance, [0, xmat, 0.0], keys)
+        return ll
 
     return go
 
@@ -334,8 +333,8 @@ def abc_smc_step(
     prop = jax.vmap(rperturb)(keys, prior)
     keys2 = jax.random.split(k3, len(prior_ind))
     dist = jax.vmap(rdist)(keys2, prop)  # this is typically the slow step
-    q_cut = jnp.nanquantile(dist, 1 / factor)
-    new = prop[dist < q_cut, :]
+    best = jnp.argsort(jnp.where(jnp.isnan(dist), jnp.inf, dist))[:n]
+    new = prop[best, :]
 
     def log_weight(th):
         terms = prior_lw + jnp.apply_along_axis(
@@ -430,7 +429,7 @@ def abc_smc(
     >>> k1, k2 = jax.random.split(k0)
     >>> data = jax.random.normal(k1, 250)*2 + 5
     >>> def rpr(k):
-    >>>   return jnp.exp(jax.random.uniform(k, 2, minval=-3, maxval=3))
+    >>>   return jax.random.uniform(k, 2, minval=-3, maxval=3)
     >>>
     >>> def rmod(k, th):
     >>>   return jax.random.normal(k, 250)*jnp.exp(th[1]) + jnp.exp(th[0])
@@ -449,7 +448,7 @@ def abc_smc(
     >>> jsmfsb.abc_smc(k2, 100, rpr,
     >>>                        lambda x: jnp.sum(jnp.log(((x<3)&(x>-3))/6)),
     >>>                        rdis,
-    >>>                        lambda k,x: jax.random.normal(k)*0.1 + x,
+    >>>                        lambda k,x: jax.random.normal(k, x.shape)*0.1 + x,
     >>>                        lambda x,y: jnp.sum(jsp.stats.norm.logpdf(y, x, 0.1)))
     """
     key, k1 = jax.random.split(key)

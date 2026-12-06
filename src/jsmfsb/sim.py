@@ -7,6 +7,7 @@ import jax
 from jax import jit
 import jax.numpy as jnp
 import jax.lax as jl
+from jsmfsb._util import grid_len
 
 
 def sim_time_series(key, x0, t0, tt, dt, step_fun):
@@ -38,7 +39,9 @@ def sim_time_series(key, x0, t0, tt, dt, step_fun):
 
     Returns
     -------
-    A matrix with rows representing the state of the system at successive times.
+    A matrix with rows representing the state of the system at successive
+    times `t0`, `t0+dt`, ..., up to and including `tt` when `tt-t0` is a
+    multiple of `dt`. The first row is `x0`.
 
     Examples
     --------
@@ -48,18 +51,26 @@ def sim_time_series(key, x0, t0, tt, dt, step_fun):
     >>> stepLv = lv.step_gillespie()
     >>> jsmfsb.sim_time_series(jax.random.key(42), lv.m, 0, 100, 0.1, stepLv)
     """
-    n = int((tt - t0) // dt)
+    return _sim_grid(key, x0, t0, tt, dt, step_fun)
+
+
+def _sim_grid(key, x0, t0, tt, dt, step_fun, verb=False):
+    """Simulate on a regular time grid, returning a time-major array whose
+    first slice is `x0`."""
+    n = grid_len(t0, tt, dt)
     keys = jax.random.split(key, n)
+    times = t0 + dt * jnp.arange(n, dtype=float)
 
     @jit
-    def advance(state, key):
-        x, t = state
-        x = step_fun(key, x, t, dt)
-        t = t + dt
-        return (x, t), x
+    def advance(x, kt):
+        k, t = kt
+        if verb:
+            jax.debug.print("{t}", t=t)
+        x = step_fun(k, x, t, dt)
+        return x, x
 
-    _, mat = jl.scan(advance, (x0, t0), keys)
-    return jnp.insert(mat, 0, x0, 0)
+    _, arr = jl.scan(advance, x0, (keys, times))
+    return jnp.concatenate((x0[None], arr))
 
 
 def sim_times(key, x0, t0, times, step_fun):
@@ -102,17 +113,16 @@ def sim_times(key, x0, t0, times, step_fun):
     >>> k0 = jax.random.key(33)
     >>> jsmfsb.sim_times(k0, lv.m, 0, jnp.array([1.0, 2, 5, 10]), stepLv)
     """
-    times = jnp.array(times)
-    n = len(times)
-    u = len(x0)
-    mat = jnp.zeros((n, u))
-    x = x0
-    t = t0
-    for i in range(n):  # TODO: replace with a scan
-        key, k1 = jax.random.split(key)
-        x = step_fun(k1, x, t, times[i] - t)
-        t = times[i]
-        mat = mat.at[i, :].set(x)
+    times = jnp.asarray(times, dtype=float)
+    keys = jax.random.split(key, len(times))
+
+    def advance(state, kt):
+        x, t = state
+        k, ti = kt
+        x = step_fun(k, x, t, ti - t)
+        return (x, ti), x
+
+    _, mat = jl.scan(advance, (x0, jnp.asarray(t0, times.dtype)), (keys, times))
     return mat
 
 

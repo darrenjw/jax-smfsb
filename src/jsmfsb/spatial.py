@@ -1,10 +1,8 @@
 # spatial code from chapter 9
 # Note that the actual simulation code is in the Spn object in the spn module
 
-import jax
-from jax import jit
 import jax.numpy as jnp
-import jax.lax as jl
+from jsmfsb.sim import _sim_grid
 
 
 def sim_time_series_1d(key, x0, t0, tt, dt, step_fun, verb=False):
@@ -41,7 +39,7 @@ def sim_time_series_1d(key, x0, t0, tt, dt, step_fun, verb=False):
     Returns
     -------
     A 3d array representing the simulated process. The dimensions
-    are species, space, and time.
+    are species, space, and time. The first time slice is `x0`.
 
     Examples
     --------
@@ -57,20 +55,7 @@ def sim_time_series_1d(key, x0, t0, tt, dt, step_fun, verb=False):
     >>> k0 = jax.random.key(42)
     >>> jsmfsb.sim_time_series_1d(k0, x0, 0, T, 1, stepLv1d, True)
     """
-    nn = int((tt - t0) // dt + 1)
-    u, n = x0.shape
-    keys = jax.random.split(key, nn)
-
-    @jit
-    def advance(state, key):
-        x, t = state
-        if verb:
-            jax.debug.print("{t}", t=t)
-        x = step_fun(key, x, t, dt)
-        t = t + dt
-        return (x, t), x
-
-    _, arr = jl.scan(advance, (x0, t0), keys)
+    arr = _sim_grid(key, x0, t0, tt, dt, step_fun, verb)
     return jnp.moveaxis(arr, 0, 2)
 
 
@@ -108,7 +93,7 @@ def sim_time_series_2d(key, x0, t0, tt, dt, step_fun, verb=False):
     Returns
     -------
     A 4d array representing the simulated process. The dimensions
-    are species, two space, and time.
+    are species, two space, and time. The first time slice is `x0`.
 
     Examples
     --------
@@ -125,20 +110,7 @@ def sim_time_series_2d(key, x0, t0, tt, dt, step_fun, verb=False):
     >>> k0 = jax.random.key(42)
     >>> jsmfsb.sim_time_series_2d(k0, x0, 0, T, 1, stepLv2d, True)
     """
-    nn = int((tt - t0) // dt + 1)
-    u, m, n = x0.shape
-    keys = jax.random.split(key, nn)
-
-    @jit
-    def advance(state, key):
-        x, t = state
-        if verb:
-            jax.debug.print("{t}", t=t)
-        x = step_fun(key, x, t, dt)
-        t = t + dt
-        return (x, t), x
-
-    _, arr = jl.scan(advance, (x0, t0), keys)
+    arr = _sim_grid(key, x0, t0, tt, dt, step_fun, verb)
     return jnp.moveaxis(arr, 0, 3)
 
 

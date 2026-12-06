@@ -10,7 +10,7 @@ def test_simts():
     step = lv.step_gillespie()
     k0 = jax.random.key(42)
     out = jsmfsb.sim_time_series(k0, lv.m, 0, 10, 0.1, step)
-    assert out.shape == (100, 2)
+    assert out.shape == (101, 2)
     assert (out[0, :] == lv.m).all()
 
 
@@ -49,6 +49,32 @@ def test_simsamples():
     out = jsmfsb.sim_sample(k0, 20, lv.m, 0, 10, step)
     out_b = jsmfsb.sim_sample(k0, 20, lv.m, 0, 10, step, batch_size=5)
     assert jnp.all(out == out_b)
+
+
+# regression tests
+
+clock = jsmfsb.Spn(["c"], ["tick"], [[0]], [[1]], lambda x, t: jnp.array([1.0]), [0])
+
+
+def test_simts_grid():
+    out = jsmfsb.sim_time_series(
+        jax.random.key(0), clock.m, 0, 100, 0.1, clock.step_euler()
+    )
+    assert out.shape == (1001, 1)
+    assert jnp.allclose(out[:, 0], jnp.arange(1001) * 0.1, rtol=1e-4, atol=1e-4)
+
+
+def test_simts_partial_step():
+    out = jsmfsb.sim_time_series(
+        jax.random.key(0), clock.m, 0, 1.05, 0.1, clock.step_euler()
+    )
+    assert out.shape == (11, 1)
+
+
+def test_simtimes_values():
+    times = jnp.array([0.5, 1, 2, 5])
+    out = jsmfsb.sim_times(jax.random.key(0), clock.m, 0, times, clock.step_euler())
+    assert jnp.allclose(out[:, 0], times, atol=1e-3)
 
 
 # eof

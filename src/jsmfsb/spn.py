@@ -6,6 +6,7 @@ import jax
 from jax import jit
 import jax.numpy as jnp
 import jax.lax as jl
+from jsmfsb._util import fixed_step, hazards
 
 # Spn class definition, including methods
 
@@ -60,8 +61,8 @@ class Spn:
 
     def __str__(self):
         """A very simple string representation of the Spn object, mainly for debugging."""
-        return "n: {}\n t: {}\npre: {}\npost: {}\nh: {}\nm: {}".format(
-            str(self.n),
+        return "p: {}\nt: {}\npre: {}\npost: {}\nh: {}\nm: {}".format(
+            str(self.p),
             str(self.t),
             str(self.pre),
             str(self.post),
@@ -167,31 +168,12 @@ class Spn:
         >>> stepLv(k, lv.m, 0, 1)
         """
         sto = (self.post - self.pre).T
-        u, v = sto.shape
 
-        @jit
-        def advance(state):
-            key, x, t = state
-            key, k1 = jax.random.split(key)
-            h = self.h(x, t)
-            r = jax.random.poisson(k1, h * dt)
-            x = jnp.add(x, sto.dot(r))
+        def advance(key, x, t):
             # TODO: sort out negative values
-            # x = jnp.where(x < 0, -x, x)
-            t = t + dt
-            return (key, x, t)
+            return x + sto @ jax.random.poisson(key, self.h(x, t) * dt)
 
-        @jit
-        def step(key, x0, t0, deltat):
-            x = x0
-            t = t0
-            termt = t0 + deltat
-            key, x, t = jl.while_loop(
-                lambda state: state[2] < termt, advance, (key, x, t)
-            )
-            return x
-
-        return step
+        return fixed_step(advance, dt)
 
     def step_euler(self, dt=0.01):
         """Create a function for advancing the state of an SPN by using a simple
@@ -230,27 +212,11 @@ class Spn:
         """
         sto = (self.post - self.pre).T
 
-        @jit
-        def advance(state):
-            key, x, t = state
-            key, k1 = jax.random.split(key)
-            h = self.h(x, t)
-            x = jnp.add(x, sto.dot(h * dt))
-            x = jnp.where(x < 0, -x, x)
-            t = t + dt
-            return (key, x, t)
+        def advance(key, x, t):
+            x = x + sto @ (self.h(x, t) * dt)
+            return jnp.where(x < 0, -x, x)
 
-        @jit
-        def step(key, x0, t0, deltat):
-            x = x0
-            t = t0
-            termt = t0 + deltat
-            key, x, t = jl.while_loop(
-                lambda state: state[2] < termt, advance, (key, x, t)
-            )
-            return x
-
-        return step
+        return fixed_step(advance, dt)
 
     def step_cle(self, dt=0.01):
         """Create a function for advancing the state of an SPN by using a simple
@@ -290,28 +256,13 @@ class Spn:
         v = sto.shape[1]
         sdt = np.sqrt(dt)
 
-        @jit
-        def advance(state):
-            key, x, t = state
-            key, k1 = jax.random.split(key)
+        def advance(key, x, t):
             h = self.h(x, t)
-            dw = jax.random.normal(k1, [v]) * sdt
-            x = jnp.add(x, sto.dot(h * dt + jnp.sqrt(h) * dw))
-            x = jnp.where(x < 0, -x, x)
-            t = t + dt
-            return (key, x, t)
+            dw = jax.random.normal(key, [v]) * sdt
+            x = x + sto @ (h * dt + jnp.sqrt(h) * dw)
+            return jnp.where(x < 0, -x, x)
 
-        @jit
-        def step(key, x0, t0, deltat):
-            x = x0
-            t = t0
-            termt = t0 + deltat
-            key, x, t = jl.while_loop(
-                lambda state: state[2] < termt, advance, (key, x, t)
-            )
-            return x
-
-        return step
+        return fixed_step(advance, dt)
 
     # spatial simulation functions, from chapter 9
 
@@ -621,27 +572,14 @@ class Spn:
             m = rectify(m)
             return m
 
-        def step(key, x0, t0, deltat):
-            n = x0.shape[1]
-            tt = int(deltat // dt) + 1
-            keys = jax.random.split(key, tt)
+        def advance(key, x, t):
+            k1, k2 = jax.random.split(key)
+            x = diffuse(k1, x)
+            hr = hazards(self.h, x, t)
+            dwt = jax.random.normal(k2, hr.shape) * sdt
+            return rectify(x + sto @ (hr * dt + jnp.sqrt(hr) * dwt))
 
-            def advance(state, key):
-                k1, k2 = jax.random.split(key)
-                x, t = state
-                t = t + dt
-                x = diffuse(k1, x)
-                hr = jnp.apply_along_axis(lambda xi: self.h(xi, t), 0, x)
-                dwt = jax.random.normal(k2, (v, n)) * sdt
-                x = x + sto @ (hr * dt + jnp.diag(jnp.sqrt(hr)) @ dwt)
-                x = rectify(x)
-                return (x, t), x
-
-            _, out = jl.scan(advance, (x0, t0), keys)
-            return out[tt - 1]
-
-        step = jit(step, static_argnums=(3,))
-        return step
+        return fixed_step(advance, dt)
 
     def step_cle_2d(self, d, dt=0.01):
         """Create a function for advancing the state of an SPN by using a simple
@@ -735,35 +673,14 @@ class Spn:
             a = rectify(a)
             return a
 
-        def react(si):
-            si = si.reshape(2, v)
-            hri = si[0]
-            dwti = si[1]
-            return sto @ (hri * dt + jnp.sqrt(hri) * dwti)
+        def advance(key, x, t):
+            k1, k2 = jax.random.split(key)
+            x = diffuse(k1, x)
+            hr = hazards(self.h, x, t)
+            dwt = jax.random.normal(k2, hr.shape) * sdt
+            return rectify(x + jnp.tensordot(sto, hr * dt + jnp.sqrt(hr) * dwt, 1))
 
-        def step(key, x0, t0, deltat):
-            uu, m, n = x0.shape
-            tt = int(deltat // dt) + 1
-            keys = jax.random.split(key, tt)
-
-            def advance(state, key):
-                k1, k2 = jax.random.split(key)
-                x, t = state
-                t = t + dt
-                x = diffuse(k1, x)
-                hr = jnp.apply_along_axis(lambda xi: self.h(xi, t), 0, x)
-                dwt = jax.random.normal(k2, (v, m, n)) * sdt
-                # TODO: this would be neater (and maybe faster) with "vmap"
-                stacked = jnp.stack((hr, dwt))  # (2, v, m, n)
-                x = x + jnp.apply_along_axis(react, 0, stacked.reshape(2 * v, m, n))
-                x = rectify(x)
-                return (x, t), x
-
-            _, out = jl.scan(advance, (x0, t0), keys)
-            return out[tt - 1]
-
-        step = jit(step, static_argnums=(3,))
-        return step
+        return fixed_step(advance, dt)
 
     def step_euler_1d(self, d, dt=0.01):
         """Create a function for advancing the state of an SPN by using a simple
@@ -835,26 +752,11 @@ class Spn:
             m = rectify(m)
             return m
 
-        def step(key, x0, t0, deltat):
-            n = x0.shape[1]
-            tt = int(deltat // dt) + 1
-            keys = jax.random.split(key, tt)
+        def advance(key, x, t):
+            x = diffuse(key, x)
+            return rectify(x + sto @ (hazards(self.h, x, t) * dt))
 
-            def advance(state, key):
-                k1, k2 = jax.random.split(key)
-                x, t = state
-                t = t + dt
-                x = diffuse(k1, x)
-                hr = jnp.apply_along_axis(lambda xi: self.h(xi, t), 0, x)
-                x = x + sto @ (hr * dt)
-                x = rectify(x)
-                return (x, t), x
-
-            _, out = jl.scan(advance, (x0, t0), keys)
-            return out[tt - 1]
-
-        step = jit(step, static_argnums=(3,))
-        return step
+        return fixed_step(advance, dt)
 
     def step_euler_2d(self, d, dt=0.01):
         """Create a function for advancing the state of an SPN by using a simple
@@ -933,29 +835,11 @@ class Spn:
             a = rectify(a)
             return a
 
-        def react(hri):
-            return sto @ (hri * dt)
+        def advance(key, x, t):
+            x = diffuse(key, x)
+            return rectify(x + jnp.tensordot(sto, hazards(self.h, x, t) * dt, 1))
 
-        def step(key, x0, t0, deltat):
-            uu, m, n = x0.shape
-            tt = int(deltat // dt) + 1
-            keys = jax.random.split(key, tt)
-
-            def advance(state, key):
-                k1, k2 = jax.random.split(key)
-                x, t = state
-                t = t + dt
-                x = diffuse(k1, x)
-                hr = jnp.apply_along_axis(lambda xi: self.h(xi, t), 0, x)
-                x = x + jnp.apply_along_axis(react, 0, hr)
-                x = rectify(x)
-                return (x, t), x
-
-            _, out = jl.scan(advance, (x0, t0), keys)
-            return out[tt - 1]
-
-        step = jit(step, static_argnums=(3,))
-        return step
+        return fixed_step(advance, dt)
 
 
 # eof

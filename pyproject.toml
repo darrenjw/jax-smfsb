@@ -10,12 +10,13 @@ authors = [
 ]
 description = "Python+JAX code relating to the textbook, Stochastic modelling for systems biology, third edition"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 dependencies = [
-  "sbmlsh",
+  "jax",
   "numpy>=2",
+  "python-libsbml",
+  "sbmlsh",
   "scipy",
-  "jaxlib"
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
