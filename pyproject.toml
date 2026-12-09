@@ -1,6 +1,6 @@
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
 
 [project]
 name = "jsmfsb"
@@ -10,6 +10,8 @@ authors = [
 ]
 description = "Python+JAX code relating to the textbook, Stochastic modelling for systems biology, third edition"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
   "jax",
@@ -20,16 +22,21 @@ dependencies = [
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
 ]
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/jsmfsb"]
-
-[tool.hatch.envs.hatch-test]
-extra-dependencies = [
-  'jax',
+[dependency-groups]
+dev = [
+  "black",
+  "pytest",
+  "ruff",
+]
+docs = [
+  "sphinx",
+  "sphinx-rtd-theme",
+]
+demos = [
+  "matplotlib",
 ]
 
 [project.urls]

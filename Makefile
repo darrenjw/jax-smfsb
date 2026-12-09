@@ -1,35 +1,46 @@
 # Makefile
 
-VERSION=1.1.8
+VERSION=$(shell uv version --short)
+
+.PHONY: FORCE sync lock build test publish docs demos format check commit edit todo
 
 FORCE:
-	make install
+	make sync
 	make test
 
-build:
-	python3 -m build
+sync:
+	uv sync
 
-install:
-	make build
-	python3 -m pip install ./dist/jsmfsb-$(VERSION).tar.gz
+lock:
+	uv lock
+
+build:
+	rm -rf dist
+	uv build
 
 test:
-	pytest tests/
+	uv run pytest tests/
 
 publish:
 	make build
-	python3 -m twine upload dist/*$(VERSION)*
+	uv publish dist/*$(VERSION)*
+
+docs:
+	uv run --group docs make -C docs html
+
+demos:
+	make -C demos
 
 format:
-	black .
+	uv run black .
 
 check:
-	ruff check --select N
-	ruff check
+	uv run ruff check --select N
+	uv run ruff check
 
 commit:
 	make format
-	ruff check --select N
+	uv run ruff check --select N
 	make test
 	git commit -a
 	git push

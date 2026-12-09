@@ -9,7 +9,7 @@ FORCE:
 
 
 %.txt: %.py
-	python3 $< > $@
+	uv run --group demos python $< > $@
 
 edit:
 	emacs Makefile *.py &
